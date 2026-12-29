@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: graphpulse
+    runtime: docker
+    plan: free
+    healthCheckPath: /health

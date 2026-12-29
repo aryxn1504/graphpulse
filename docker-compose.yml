@@ -1,0 +1,5 @@
+services:
+  graphpulse:
+    build: .
+    ports:
+      - "8010:8010"
