@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GraphPulse — Knowledge Graph &amp; GraphRAG Multi-Hop QA</title>
+  <style>
+    :root {
+      --bg: #000000; --panel: #0a0a0c; --panel2: #121216;
+      --ink: #fafafa; --muted: #a1a1aa; --line: #27272a;
+      --accent: #2ef2c8; --blue: #60a5fa; --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; padding: 24px 0 54px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; font-size: 13px; background: #07211c; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -.03em; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 11px; color: var(--muted); }
+    .pill b { color: var(--accent); }
+    .grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; align-items: start; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 18px; }
+    .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; color: var(--accent); margin: 0 0 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .btn { border: 1px solid var(--line); background: var(--panel2); color: var(--ink); border-radius: 8px; padding: 8px 13px; font: 600 12.5px/1 inherit; cursor: pointer; }
+    .btn.primary { background: var(--accent); color: #000; border-color: transparent; }
+    select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: inherit; }
+    canvas { width: 100%; height: 300px; display: block; border-radius: 10px; border: 1px solid var(--line); background: #060608; }
+    .kv { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 7px; background: var(--panel2); border: 1px solid var(--line); font-size: 12.5px; margin-top: 6px; }
+    .kv b { color: var(--accent); }
+    pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 10px; font-size: 12px; white-space: pre-wrap; margin: 8px 0 0; }
+    .hint { font-size: 12px; color: var(--muted); }
+    @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo mono">GP</div>
+        <div>
+          <h1>GraphPulse</h1>
+          <div class="sub">Knowledge Graph &amp; k-Hop GraphRAG Multi-Hop QA · Flat RAG vs. Subgraph Traversal</div>
+        </div>
+      </div>
+      <div class="pills mono">
+        <span class="pill">nodes: <b id="pNodes">-</b></span>
+        <span class="pill">edges: <b id="pEdges">-</b></span>
+        <span class="pill">graph vs flat: <b id="pAcc">-</b></span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2 class="mono">01 / Knowledge Graph Traversal Canvas</h2>
+          <canvas id="kgCanvas" width="640" height="300"></canvas>
+          <div class="row" style="margin-top:12px;">
+            <select id="qSel" style="flex:1;" onchange="runQuery()"></select>
+            <button class="btn primary" onclick="runQuery()">Trace k-Hop Path</button>
+          </div>
+          <div class="kv"><span>Flat Top-1 Vector RAG</span><b class="mono" id="flatHit">-</b></div>
+          <div class="kv"><span>GraphRAG (k-Hop Traversal)</span><b class="mono" id="graphHit">-</b></div>
+          <pre id="pathBox" class="mono">Select a multi-hop query to inspect traversed edges.</pre>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2 class="mono">02 / 8-Query Multi-Hop Benchmark</h2>
+          <div id="benchBox" class="hint">Running...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let graphData = null;
+
+    function drawGraph(visitedSet = new Set(), seed = '') {
+      if (!graphData) return;
+      const c = $('kgCanvas'), ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#060608'; ctx.fillRect(0, 0, w, h);
+
+      const nodes = graphData.nodes;
+      const pos = {};
+      nodes.forEach((n, i) => {
+        const ang = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
+        const rx = w * 0.40, ry = h * 0.37;
+        pos[n] = [w / 2 + Math.cos(ang) * rx, h / 2 + Math.sin(ang) * ry];
+      });
+
+      graphData.edges.forEach((e) => {
+        const a = pos[e.src], b = pos[e.dst];
+        if (!a || !b) return;
+        const active = visitedSet.has(e.src) && visitedSet.has(e.dst);
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+        ctx.strokeStyle = active ? '#2ef2c8' : '#27272a';
+        ctx.lineWidth = active ? 2.2 : 1;
+        ctx.stroke();
+      });
+
+      nodes.forEach((n) => {
+        const [x, y] = pos[n];
+        const active = visitedSet.has(n);
+        ctx.beginPath(); ctx.arc(x, y, n === seed ? 8 : 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = n === seed ? '#60a5fa' : active ? '#2ef2c8' : '#52525b';
+        ctx.fill();
+        ctx.fillStyle = active ? '#fafafa' : '#71717a';
+        ctx.font = '10px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(n, x, y - 10);
+      });
+    }
+
+    async function init() {
+      const r = await fetch('/api/graph');
+      graphData = await r.json();
+      $('pNodes').textContent = graphData.nodes.length;
+      $('pEdges').textContent = graphData.edges.length;
+      $('qSel').innerHTML = graphData.queries
+        .map((q) => `<option value="${q.query_id}">[${q.hops}-hop] ${q.question}</option>`)
+        .join('');
+      $('qSel').value = 'q-prguard-aof';
+      await runQuery();
+      await runBench();
+    }
+
+    async function runQuery() {
+      const qid = $('qSel').value;
+      const r = await fetch('/api/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query_id: qid })
+      });
+      const d = await r.json();
+      $('flatHit').textContent = d.flat_rag_hit ? 'PASS (in top-1 chunk)' : `MISS (missing "${d.expected_answer}")`;
+      $('flatHit').style.color = d.flat_rag_hit ? 'var(--accent)' : 'var(--red)';
+      $('graphHit').textContent = d.graph_rag_hit ? `PASS ("${d.expected_answer}" reached)` : 'MISS';
+      $('graphHit').style.color = d.graph_rag_hit ? 'var(--accent)' : 'var(--red)';
+      $('pathBox').textContent = d.graph_edges.slice(0, 8)
+        .map((e) => `${e.src} --[${e.rel}]--> ${e.dst}`).join('\n');
+      drawGraph(new Set(d.graph_visited_nodes), d.seed_entity);
+    }
+
+    async function runBench() {
+      const r = await fetch('/api/benchmark', { method: 'POST' });
+      const b = await r.json();
+      $('pAcc').textContent = `${b.graph_rag_accuracy_pct}% vs ${b.flat_rag_accuracy_pct}%`;
+      $('benchBox').innerHTML = `
+        <div class="kv"><span>Flat Vector RAG Accuracy</span><b class="mono" style="color:var(--red);">${b.flat_rag_accuracy_pct}%</b></div>
+        <div class="kv"><span>GraphRAG (k-Hop) Accuracy</span><b class="mono">${b.graph_rag_accuracy_pct}%</b></div>
+        ${b.rows.map((x) => `
+          <div class="kv">
+            <span class="mono">[${x.hops}-hop] ${x.expected}</span>
+            <b class="mono">${x.flat_rag_hit ? 'flat:✓' : 'flat:✗'} · ${x.graph_rag_hit ? 'graph:✓' : 'graph:✗'}</b>
+          </div>`).join('')}
+      `;
+    }
+
+    init();
+  </script>
+</body>
+</html>
